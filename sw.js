@@ -1,4 +1,4 @@
-const CACHE = 'casa-vanda-studio-v7-1';
+const CACHE = 'casa-vanda-studio-v7-2';
 const ASSETS = [
   './', './index.html', './studio.js', './manifest.webmanifest',
   './fundo-0.png', './fundo-1.png', './fundo-2.png',

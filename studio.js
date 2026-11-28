@@ -1,13 +1,78 @@
 const $=id=>document.getElementById(id), c=$('c'), ctx=c.getContext('2d');const backgrounds = ["./fundo-0.png", "./fundo-1.png", "./fundo-2.png"];let product=null;const sx=1080/928,sy=1920/1648;function money(v){v=v.trim().replace(/R\$|\s/g,'');if(!/^\d+(?:\.\d{3})*(?:,\d{1,2})?$/.test(v))throw Error('Informe valores válidos, como 1.899,00.');let n=Number(v.replace(/\./g,'').replace(',','.'));return n.toLocaleString('pt-BR',{minimumFractionDigits:n%1?2:0,maximumFractionDigits:2})}function fit(t,x,y,max,size,color){ctx.font='900 '+size+'px Arial';while(ctx.measureText(t).width>max&&size>12)ctx.font='900 '+(--size)+'px Arial';ctx.fillStyle=color;ctx.fillText(t,x,y);return ctx.measureText(t).width}function draw(base,d,p){ctx.setTransform(sx,0,0,sy,0,0);ctx.clearRect(0,0,928,1648);ctx.drawImage(base,0,0,928,1648);if(product){let k=Math.min(850/product.width,735/product.height),w=product.width*k,h=product.height*k;ctx.save();ctx.shadowColor='rgba(50,35,25,.22)';ctx.shadowBlur=20;ctx.shadowOffsetY=12;ctx.drawImage(product,(928-w)/2,1480-h,w,h);ctx.restore()}if(d){let w=fit('R$ '+d,183,382,300,62,'#505050');ctx.strokeStyle='#a95c38';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(185,402);ctx.lineTo(185+w,335);ctx.stroke()}if(p){ctx.save();ctx.translate(185,641);ctx.rotate(-.16);fit('R$ '+p,0,0,590,125,'#783600');ctx.restore()}ctx.setTransform(1,0,0,1,0,0)}
 function preview(){const v=$('cut'),g=v.getContext('2d');g.clearRect(0,0,v.width,v.height);if(!product)return;const k=Math.min(v.width/product.width,v.height/product.height);g.drawImage(product,(v.width-product.width*k)/2,(v.height-product.height*k)/2,product.width*k,product.height*k);$('cutinfo').textContent='Sensibilidade: '+$('tol').value+' · Confira as bordas.'}
 function progress(n,t){$('progress').value=n;$('pct').textContent=n+'% · '+t}
+let paths = [];
+let points = [];
+const editor = $('outline');
+function paintEditor() {
+  if (!original || !$('manual').open) return;
+  editor.width = original.width;
+  editor.height = original.height;
+  const g = editor.getContext('2d');
+  g.drawImage(paths.length ? product : original, 0, 0, editor.width, editor.height);
+  if (!points.length) return;
+  g.strokeStyle = '#f06';
+  g.fillStyle = '#fff';
+  g.lineWidth = editor.width / 160;
+  g.beginPath();
+  for (const [x,y] of points) g.lineTo(x * editor.width, y * editor.height);
+  g.stroke();
+  for (const [x,y] of points) {
+    g.beginPath();
+    g.arc(x * editor.width, y * editor.height, editor.width / 125, 0, Math.PI * 2);
+    g.fill(); g.stroke();
+  }
+}
+$('manual').ontoggle = paintEditor;
+editor.onclick = event => {
+  if (!original || running) return;
+  const rect = editor.getBoundingClientRect();
+  points.push([(event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height]);
+  paintEditor();
+};
+for (const id of ['keep','erase']) $(id).onclick = () => {
+  if (running || points.length < 3) {status.textContent = 'Marque pelo menos três pontos.'; return;}
+  paths.push({points, mode: id === 'keep' ? 'destination-in' : 'destination-out'});
+  points = [];
+  updateCut(); paintEditor();
+};
+$('undo').onclick = () => {
+  if (running) return;
+  if (points.length) points.pop(); else paths.pop();
+  updateCut(); paintEditor();
+};
 function recut(){try{
  if(!original)return;
  const k=Math.min(1,1000/Math.max(original.width,original.height)), w=Math.max(1,Math.round(original.width*k)),h=Math.max(1,Math.round(original.height*k));
  const a=document.createElement('canvas');a.width=w;a.height=h;const g=a.getContext('2d');g.drawImage(original,0,0,w,h);
+ if (paths.length) {
+   for (const path of paths) {
+     g.globalCompositeOperation = path.mode;
+     g.beginPath();
+     for (const [x,y] of path.points) g.lineTo(x*w,y*h);
+     g.closePath(); g.fill();
+   }
+   g.globalCompositeOperation = 'source-over';
+   product = a; preview(); status.textContent = 'Contorno aplicado.'; return;
+ }
  if($('auto').checked){
  const im=g.getImageData(0,0,w,h),d=im.data,N=w*h,seen=new Uint8Array(N),q=new Int32Array(N);let head=0,tail=0;
  const corners=[0,w-1,(h-1)*w,h*w-1].map(i=>[d[4*i],d[4*i+1],d[4*i+2]]);
+ let clear = 0, uniform = 0, samples = 0;
+ for (let i=0;i<100;i++) {
+   const x=Math.round(i*(w-1)/99), y=Math.round(i*(h-1)/99);
+   for (const pos of [x,(h-1)*w+x,y*w,y*w+w-1]) {
+     const j=pos*4;
+     if (d[j+3]<12) clear++;
+     if (Math.hypot(d[j]-corners[0][0],d[j+1]-corners[0][1],d[j+2]-corners[0][2])<54) uniform++;
+     samples++;
+   }
+ }
+ if (clear/samples>.12 || uniform/samples<.76) {
+   product=original; preview();
+   $('cutinfo').textContent=clear/samples>.12 ? 'Transparência original preservada.' : 'Fundo variado. Use Recortar pelo contorno para isolar o conjunto.';
+   status.textContent=$('cutinfo').textContent; return;
+ }
  const tol=Number($('tol').value);
  function add(i){if(seen[i])return;seen[i]=1;let j=i*4;if(d[j+3]<10||corners.some(c=>(d[j]-c[0])**2+(d[j+1]-c[1])**2+(d[j+2]-c[2])**2<=tol*tol)){q[tail++]=i;d[j+3]=0}}
  for(let x=0;x<w;x++){add(x);add((h-1)*w+x)}for(let y=0;y<h;y++){add(y*w);add(y*w+w-1)}
@@ -108,7 +173,7 @@ $('file').onchange = async () => {
   if (!file) return;
   const version = ++photoVersion;
   clearTimeout(timer);
-  original = product = null;
+  original = product = null; paths = []; points = []; editor.width = 1; editor.height = 1;
   $('go').disabled = $('retry').disabled = true;
   invalidate();
   preview();
@@ -124,7 +189,7 @@ $('file').onchange = async () => {
     photo.height = Math.max(1, Math.round(image.naturalHeight * ratio));
     photo.getContext('2d').drawImage(image, 0, 0, photo.width, photo.height);
     original = photo;
-    recut();
+    recut(); paintEditor();
     $('go').disabled = $('retry').disabled = false;
   } catch {
     if (version !== photoVersion) return;
@@ -150,6 +215,7 @@ $('go').onclick = async () => {
   try {
     progress(10, 'Validando dados');
     await tick();
+    if (points.length) throw new Error('Finalize ou desfaça o contorno antes de gerar.');
     const prices = [money($('de').value), money($('por').value)];
     progress(30, 'Preparando recorte');
     await tick();
